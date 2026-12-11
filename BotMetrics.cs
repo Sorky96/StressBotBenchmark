@@ -4,7 +4,10 @@ namespace StressBotBenchmark
 {
     public class BotMetrics
     {
-        public int ConnectedCount => 1; // Evaluated dynamically usually
+        private int _connected;
+        public int ConnectedCount => Volatile.Read(ref _connected);
+        public void IncConnected() => Interlocked.Increment(ref _connected);
+        public void DecConnected() => Interlocked.Decrement(ref _connected);
         
         private int _enqueued;
         private int _sent;
@@ -26,23 +29,23 @@ namespace StressBotBenchmark
         private double _maxSendLagMs;
         private readonly object _lagLock = new object();
         
-        public int Enqueued => _enqueued;
-        public int Sent => _sent;
-        public int Dropped => _dropped;
-        public int QueueFull => _queueFull;
-        public int Pingbacks => _pingbacks;
-        public int Walks => _walks;
-        public int Chats => _chats;
-        public int Spells => _spells;
-        public int Attacks => _attacks;
-        public int Reconnects => _reconnects;
-        public int Disconnects => _disconnects;
-        public int PacketsIn => _packetsIn;
-        public long BytesIn => _bytesIn;
-        public long BytesOut => _bytesOut;
+        public int Enqueued => Volatile.Read(ref _enqueued);
+        public int Sent => Volatile.Read(ref _sent);
+        public int Dropped => Volatile.Read(ref _dropped);
+        public int QueueFull => Volatile.Read(ref _queueFull);
+        public int Pingbacks => Volatile.Read(ref _pingbacks);
+        public int Walks => Volatile.Read(ref _walks);
+        public int Chats => Volatile.Read(ref _chats);
+        public int Spells => Volatile.Read(ref _spells);
+        public int Attacks => Volatile.Read(ref _attacks);
+        public int Reconnects => Volatile.Read(ref _reconnects);
+        public int Disconnects => Volatile.Read(ref _disconnects);
+        public int PacketsIn => Volatile.Read(ref _packetsIn);
+        public long BytesIn => Interlocked.Read(ref _bytesIn);
+        public long BytesOut => Interlocked.Read(ref _bytesOut);
 
-        public double AvgDrainMs => _drainSamples > 0 ? _drainMsSum / _drainSamples : 0;
-        public double MaxSendLagMs => _maxSendLagMs;
+        public double AvgDrainMs { get { lock (_lagLock) return _drainSamples > 0 ? _drainMsSum / _drainSamples : 0; } }
+        public double MaxSendLagMs { get { lock (_lagLock) return _maxSendLagMs; } }
 
         public void IncEnqueued() => Interlocked.Increment(ref _enqueued);
         public void IncSent() => Interlocked.Increment(ref _sent);
@@ -61,14 +64,10 @@ namespace StressBotBenchmark
 
         public void AddDrainMs(double ms)
         {
-            double oldSum, newSum;
-            do { oldSum = _drainMsSum; newSum = oldSum + ms; } 
-            while (Interlocked.CompareExchange(ref _drainMsSum, newSum, oldSum) != oldSum);
-            
-            Interlocked.Increment(ref _drainSamples);
-
             lock (_lagLock)
             {
+                _drainMsSum += ms;
+                _drainSamples++;
                 if (ms > _maxSendLagMs) _maxSendLagMs = ms;
             }
         }
