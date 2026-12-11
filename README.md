@@ -238,3 +238,7 @@ Real benchmark session on Windows, showing the live dashboard and diagnostic cha
 The desktop dashboard includes eight live charts, 1/5/15-minute views and a pause-charts control. Pausing does not stop sampling or the benchmark. History is bounded to 15 minutes and 1802 samples. Grouped failure diagnostics show categories, counts and last occurrence; the filter matches category names. Raw exception messages and credentials are not displayed in the dashboard. CPU and memory describe the local benchmark process. Drain statistics are send durations, not server latency.
 
 Open StressBotBenchmark.sln in Visual Studio and select the Desktop launch profile (supported in VS 2022 17.11+ with multi-project launch profiles enabled), or set the Desktop project as startup manually.
+
+### Session history
+
+Desktop sessions save a local JSON summary on completion, stop or handled failure, under the user LocalApplicationData directory in StressBotBenchmark/sessions. History compares two saved summaries and exports a selected JSON or all summaries as CSV. Peaks are sampled values, not continuous maxima. Passwords and API URLs are not stored. Full historical chart samples and crash recovery are not included.
