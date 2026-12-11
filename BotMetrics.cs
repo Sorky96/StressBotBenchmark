@@ -4,6 +4,7 @@ namespace StressBotBenchmark
 {
     public class BotMetrics
     {
+        public BenchmarkDiagnostics Diagnostics { get; } = new();
         private int _connected;
         public int ConnectedCount => Volatile.Read(ref _connected);
         public void IncConnected() => Interlocked.Increment(ref _connected);
