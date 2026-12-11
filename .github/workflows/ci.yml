@@ -17,3 +17,6 @@ jobs:
       - run: dotnet build StressBotBenchmark.csproj -c Release
 
       - run: dotnet build Desktop/StressBotBenchmark.Desktop.csproj -c Release
+
+      - run: dotnet test Tests/StressBotBenchmark.Tests.csproj -c Release
+      - run: dotnet publish Desktop/StressBotBenchmark.Desktop.csproj -c Release --self-contained true -r ${{ matrix.os == 'windows-latest' && 'win-x64' || 'linux-x64' }} -o desktop-smoke
