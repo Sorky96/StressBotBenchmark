@@ -23,13 +23,15 @@ public sealed class MainWindow : Window
     private Task? _session;
     private MetricsSampler? _sampler;
     private bool _allowClose;
+    private bool _configurationReady;
 
     public MainWindow()
     {
         Title = "StressBotBenchmark";
         Width = 1120; Height = 760; MinWidth = 720; MinHeight = 520;
-        try { _config = BotConfig.Load(); }
+        try { _config = BotConfig.Load(); _configurationReady = true; }
         catch (Exception ex) { _status.Text = "Config load failed: " + ex.Message; }
+        _start.IsEnabled = _configurationReady;
         UpdateSummary();
         var root = new Grid { Margin = new Thickness(24), RowDefinitions = new RowDefinitions("Auto,*") };
         var header = new TextBlock { Text = "StressBotBenchmark  /  Live session", FontSize = 25, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0,0,0,20) };
@@ -58,7 +60,7 @@ public sealed class MainWindow : Window
         _settingsButton.Click += async (_, _) =>
         {
             var result = await new SettingsWindow(_config, _configPath).ShowDialog<BotConfig?>(this);
-            if (result is not null) { _config = result; UpdateSummary(); }
+            if (result is not null) { _config = result; _configurationReady = true; _start.IsEnabled = true; _status.Text = "Configuration applied"; UpdateSummary(); }
         };
         _start.Click += async (_, _) => await StartAsync();
         _stop.Click += (_, _) => RequestStop();
@@ -78,7 +80,7 @@ public sealed class MainWindow : Window
 
     private async Task StartAsync()
     {
-        if (_session is not null) return;
+        if (_session is not null || !_configurationReady) return;
         try { SettingsWindow.Validate(_config); }
         catch (Exception ex) { _status.Text = ex.Message; return; }
         var runner = new BenchmarkRunner(_config);
@@ -112,7 +114,7 @@ public sealed class MainWindow : Window
         var s = _sampler.Sample();
         void Set(string key, object value) => _values[key].Text = Convert.ToString(value, CultureInfo.InvariantCulture);
         Set("In world", $"{s.InWorld} / {s.Target}"); Set("TCP connected", s.Connected); Set("Launched", s.Launched);
-        Set("Elapsed", s.Elapsed.ToString(@"hh\:mm\:ss")); Set("Incoming packets/s", s.PacketsInPerSecond.ToString("F0"));
+        Set("Elapsed", s.Elapsed.ToString(@"d\.hh\:mm\:ss")); Set("Incoming packets/s", s.PacketsInPerSecond.ToString("F0"));
         Set("Outgoing packets/s", s.PacketsOutPerSecond.ToString("F0"));
         Set("Download KiB/s", (s.BytesInPerSecond / 1024).ToString("F1")); Set("Upload KiB/s", (s.BytesOutPerSecond / 1024).ToString("F1"));
         Set("CPU %", s.CpuPercent.ToString("F1")); Set("Private RAM MiB", s.PrivateMemoryMb.ToString("F1"));
