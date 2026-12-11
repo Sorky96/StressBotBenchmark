@@ -227,7 +227,7 @@ jobs:
             for f in dist/*.zip dist/*.tar.gz; do
               [ -e "$f" ] || continue
               name=$(basename "$f")
-              rid=$(echo "$name" | sed -E "s/^${APP_NAME}(\\.Desktop)?-${TAG}-(.*)\.(zip|tar\.gz)$/\1/")
+              rid=$(echo "$name" | sed -E "s/^${APP_NAME}(\\.Desktop)?-${TAG}-(.*)\.(zip|tar\.gz)$/\2/")
               echo "| \`$rid\` | [$name](https://github.com/$REPO/releases/download/$TAG/$name) |"
             done
             echo
