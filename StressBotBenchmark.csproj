@@ -11,7 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="Core/**/*.cs;Desktop/**/*.cs;BotConfig.cs;BotMetrics.cs;TibiaBot.cs;Network/**/*.cs" />
+    <Compile Remove="Core/**/*.cs;Desktop/**/*.cs;Tests/**/*.cs;BotConfig.cs;BotMetrics.cs;TibiaBot.cs;Network/**/*.cs" />
     <ProjectReference Include="Core/StressBotBenchmark.Core.csproj" />
     <PackageReference Include="Spectre.Console" Version="0.54.0" />
     <None Update="config.json">

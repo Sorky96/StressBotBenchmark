@@ -31,6 +31,8 @@ public sealed class MainWindow : Window
     private readonly CheckBox _pause = new() { Content = "Pause charts" };
     private readonly TextBox _filter = new() { Watermark = "Filter error categories" };
     private BenchmarkDiagnostics? _diagnostics;
+    private SessionAccumulator? _recording;
+    private Task? _completion;
     private void UpdateCharts()
     {
         if (_pause.IsChecked == true) return;
@@ -60,7 +62,9 @@ public sealed class MainWindow : Window
         root.Children.Add(header);
         var right = new StackPanel { Spacing = 16 };
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        controls.Children.Add(_start); controls.Children.Add(_stop); controls.Children.Add(_settingsButton); right.Children.Add(controls);
+        controls.Children.Add(_start); controls.Children.Add(_stop); controls.Children.Add(_settingsButton); var historyButton = new Button { Content = "History" };
+        historyButton.Click += async (_,_) => await new HistoryWindow().ShowDialog(this);
+        controls.Children.Add(historyButton); right.Children.Add(controls);
         right.Children.Add(_summary);
         right.Children.Add(_status);
         var cards = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*") };
@@ -114,7 +118,7 @@ public sealed class MainWindow : Window
             var result = await new SettingsWindow(_config, _configPath).ShowDialog<BotConfig?>(this);
             if (result is not null) { _config = result; _configurationReady = true; _start.IsEnabled = true; _status.Text = "Configuration applied"; UpdateSummary(); }
         };
-        _start.Click += async (_, _) => await StartAsync();
+        _start.Click += async (_, _) => { _completion = StartAsync(); await _completion; };
         _stop.Click += (_, _) => RequestStop();
         _timer.Tick += (_, _) => Refresh();
         Closing += async (_, e) =>
@@ -122,7 +126,7 @@ public sealed class MainWindow : Window
             if (_allowClose || _session is null) return;
             e.Cancel = true;
             RequestStop();
-            try { await _session; } catch { }
+            try { await (_completion ?? _session); } catch { }
             _allowClose = true;
             Close();
         };
@@ -137,6 +141,7 @@ public sealed class MainWindow : Window
         catch (Exception ex) { _status.Text = ex.Message; return; }
         var runner = new BenchmarkRunner(_config);
         _diagnostics = runner.Metrics.Diagnostics;
+        _recording = new SessionAccumulator(_config);
         _history.Clear();
         foreach (var chart in _charts) chart.Update([]);
         UpdateErrors();
@@ -148,19 +153,29 @@ public sealed class MainWindow : Window
         _session = Task.Run(() => runner.RunAsync(cts.Token));
         _timer.Interval = TimeSpan.FromMilliseconds(_config.DashboardIntervalMs);
         _timer.Start();
-        try { await _session; _status.Text = cts.IsCancellationRequested ? "Stopped" : "Completed"; }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested) { _status.Text = "Stopped"; }
-        catch (Exception ex) { _status.Text = "Benchmark failed: " + ex.Message; }
+        string outcome = "Completed";
+        try { await _session; outcome = cts.IsCancellationRequested ? "Stopped" : "Completed"; _status.Text = cts.IsCancellationRequested ? "Stopped" : "Completed"; }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { outcome = "Stopped"; _status.Text = "Stopped"; }
+        catch (Exception ex) { outcome = "Failed"; _status.Text = "Benchmark failed: " + ex.Message; }
         finally
         {
-            _timer.Stop(); Refresh(); _sampler = null; _cts = null; _session = null;
+            _timer.Stop();
+            _stop.IsEnabled = false;
+            try
+            {
+                Refresh();
+                var record = _recording!.Finish(outcome, _diagnostics!.Snapshot());
+                await SessionHistory.SaveAsync(record);
+            }
+            catch (Exception ex) { _status.Text += " | History save failed: " + ex.Message; }
+            finally { _recording = null; _sampler = null; _cts = null; _session = null; }
             _settingsButton.IsEnabled = true; _start.IsEnabled = true; _stop.IsEnabled = false;
         }
     }
 
     private void RequestStop()
     {
-        if (_cts is null) return;
+        if (_cts is null || _session?.IsCompleted == true) return;
         _stop.IsEnabled = false; _status.Text = "Stopping…"; _cts.Cancel();
     }
 
@@ -168,6 +183,7 @@ public sealed class MainWindow : Window
     {
         if (_sampler is null) return;
         var s = _sampler.Sample();
+        _recording?.Observe(s, !_timer.IsEnabled);
         if (_history.Count == 0 || s.Elapsed - _history.Last().Elapsed >= TimeSpan.FromMilliseconds(500) || !_timer.IsEnabled)
         {
             _history.Enqueue(s);
