@@ -15,3 +15,5 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: dotnet build StressBotBenchmark.csproj -c Release
+
+      - run: dotnet build Desktop/StressBotBenchmark.Desktop.csproj -c Release
