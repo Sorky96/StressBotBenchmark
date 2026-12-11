@@ -21,7 +21,7 @@ namespace StressBotBenchmark
         private NetworkStream? _stream;
         private CancellationTokenSource? _cts;
         private readonly SemaphoreSlim _writeLock = new SemaphoreSlim(1, 1);
-        private bool _inWorld = false;
+        private volatile bool _inWorld = false;
 
         public TibiaBot(string name, string password, BotConfig config, BotMetrics metrics)
         {
@@ -41,16 +41,17 @@ namespace StressBotBenchmark
         public DateTime LastAttackTime { get; private set; } = DateTime.MinValue;
         public DateTime LastDamageTakenTime { get; private set; } = DateTime.MinValue;
         
-        public int TrackedMonstersTotal => _allSeenMonsters.Count;
+        public int TrackedMonstersTotal { get { lock (_monsterLock) return _allSeenMonsters.Count; } }
 
-        private bool _running = false;
+        private volatile bool _running = false;
 
-        public async Task StartAsync()
+        public async Task StartAsync(CancellationToken cancellationToken = default)
         {
             _running = true;
-            while (_running)
+            while (_running && !cancellationToken.IsCancellationRequested)
             {
-                _cts = new CancellationTokenSource();
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                _cts = attempt;
                 try
                 {
                     if (_config.UseApiLogin)
@@ -72,11 +73,13 @@ namespace StressBotBenchmark
                     if (!_config.Reconnect) break;
                     _metrics.IncDisconnects();
                     _metrics.IncReconnects();
-                    try { await Task.Delay(3000); } catch { }
+                    try { await Task.Delay(3000, cancellationToken); } catch (OperationCanceledException) { break; }
                 }
                 finally
                 {
+                    _inWorld = false;
                     _client?.Close();
+                    _cts = null;
                 }
             }
         }
@@ -84,7 +87,7 @@ namespace StressBotBenchmark
         public void Stop()
         {
             _running = false;
-            _cts?.Cancel();
+            try { _cts?.Cancel(); } catch (ObjectDisposedException) { }
             _client?.Close();
         }
 
@@ -131,9 +134,9 @@ namespace StressBotBenchmark
             var spellTask = SpellLoopAsync(token);
             var attackTask = AttackLoopAsync(token);
 
-            Task completedTask = await Task.WhenAny(readTask, walkTask, chatTask, spellTask, attackTask);
+            await Task.WhenAny(readTask, walkTask, chatTask, spellTask, attackTask);
             _cts?.Cancel();
-            await completedTask; // Re-throw if the completed task failed!
+            await Task.WhenAll(readTask, walkTask, chatTask, spellTask, attackTask);
         }
 
         private async Task SendLoginMessageAsync(uint ts, byte rand, CancellationToken token)
