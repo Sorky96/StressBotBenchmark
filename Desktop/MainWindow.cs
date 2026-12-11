@@ -24,6 +24,27 @@ public sealed class MainWindow : Window
     private MetricsSampler? _sampler;
     private bool _allowClose;
     private bool _configurationReady;
+    private readonly Queue<BenchmarkSnapshot> _history = new();
+    private readonly List<TrendChart> _charts = new();
+    private readonly TextBlock _errors = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly ComboBox _range = new() { ItemsSource = new[] { "1 minute", "5 minutes", "15 minutes" }, SelectedIndex = 1 };
+    private readonly CheckBox _pause = new() { Content = "Pause charts" };
+    private readonly TextBox _filter = new() { Watermark = "Filter error categories" };
+    private BenchmarkDiagnostics? _diagnostics;
+    private void UpdateCharts()
+    {
+        if (_pause.IsChecked == true) return;
+        var seconds = _range.SelectedIndex switch { 0 => 60, 2 => 900, _ => 300 };
+        var cutoff = (_history.LastOrDefault()?.Elapsed.TotalSeconds ?? 0) - seconds;
+        var samples = _history.Where(s => s.Elapsed.TotalSeconds >= cutoff).ToArray();
+        foreach (var chart in _charts) chart.Update(samples);
+    }
+    private void UpdateErrors()
+    {
+        var entries = _diagnostics?.Snapshot() ?? [];
+        var filtered = entries.Where(e => e.Reason.Contains(_filter.Text ?? "", StringComparison.OrdinalIgnoreCase));
+        _errors.Text = $"Total failures: {entries.Sum(e => e.Count):N0}\n" + string.Join("\n", filtered.Select(e => $"{e.LastSeen.ToLocalTime():HH:mm:ss}   {e.Count,8:N0}   {e.Reason}"));
+    }
 
     public MainWindow()
     {
@@ -35,6 +56,7 @@ public sealed class MainWindow : Window
         UpdateSummary();
         var root = new Grid { Margin = new Thickness(24), RowDefinitions = new RowDefinitions("Auto,*") };
         var header = new TextBlock { Text = "StressBotBenchmark  /  Live session", FontSize = 25, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0,0,0,20) };
+        root.Background = new SolidColorBrush(Color.Parse("#111923"));
         root.Children.Add(header);
         var right = new StackPanel { Spacing = 16 };
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
@@ -54,6 +76,36 @@ public sealed class MainWindow : Window
             Grid.SetRow(card, i / 3); Grid.SetColumn(card, i % 3); cards.Children.Add(card);
         }
         right.Children.Add(cards);
+        var chartControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        chartControls.Children.Add(new TextBlock { Text = "Live trends", FontSize = 20 });
+        chartControls.Children.Add(_range); chartControls.Children.Add(_pause); right.Children.Add(chartControls);
+        var chartGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
+        var cyan = Color.Parse("#39C5CF"); var blue = Color.Parse("#81A9FF"); var green = Color.Parse("#73D69A");
+        void AddChart(string title, double max, params (string, Color, Func<BenchmarkSnapshot,double>)[] series)
+        {
+            int index = _charts.Count;
+            if (index % 2 == 0) chartGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            var chart = new TrendChart(max, series); _charts.Add(chart);
+            var stack = new StackPanel { Spacing = 6 };
+            stack.Children.Add(new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeight.SemiBold });
+            stack.Children.Add(chart);
+            var card = new Border { Background = new SolidColorBrush(Color.Parse("#202833")), CornerRadius = new CornerRadius(8), Padding = new Thickness(12), Margin = new Thickness(0,0,10,10), Child = stack };
+            Grid.SetRow(card,index/2); Grid.SetColumn(card,index%2); chartGrid.Children.Add(card);
+        }
+        AddChart("Bot population", 1, ("Launched",blue,s=>s.Launched),("TCP",cyan,s=>s.Connected),("In world",green,s=>s.InWorld));
+        AddChart("Packets / second", 1, ("RX",cyan,s=>s.PacketsInPerSecond),("TX",blue,s=>s.PacketsOutPerSecond));
+        AddChart("Network (KiB/s)", 1, ("RX",cyan,s=>s.BytesInPerSecond/1024),("TX",blue,s=>s.BytesOutPerSecond/1024));
+        AddChart("Process CPU (%)", 100, ("CPU",green,s=>s.CpuPercent));
+        AddChart("Private memory (MiB)", 1, ("RAM",blue,s=>s.PrivateMemoryMb));
+        AddChart("Send drain (ms)", 1, ("Average",cyan,s=>s.AverageDrainMs),("Session max",blue,s=>s.MaxDrainMs));
+        AddChart("Bot activity", 1, ("Attacking",green,s=>s.ActiveAttackers),("Taking damage",blue,s=>s.TakingDamage));
+        AddChart("Connection failures", 1, ("Failures",Color.Parse("#FF8B82"),s=>s.Disconnects),("Retries",blue,s=>s.Reconnects));
+        right.Children.Add(chartGrid);
+        right.Children.Add(new TextBlock { Text = "Diagnostics — grouped failures", FontSize = 20 });
+        right.Children.Add(_filter); right.Children.Add(_errors);
+        _range.SelectionChanged += (_,_) => UpdateCharts();
+        _pause.IsCheckedChanged += (_,_) => UpdateCharts();
+        _filter.TextChanged += (_,_) => UpdateErrors();
         var dashboard = new ScrollViewer { Content = right };
         Grid.SetRow(dashboard, 1); root.Children.Add(dashboard);
         Content = root;
@@ -84,6 +136,10 @@ public sealed class MainWindow : Window
         try { SettingsWindow.Validate(_config); }
         catch (Exception ex) { _status.Text = ex.Message; return; }
         var runner = new BenchmarkRunner(_config);
+        _diagnostics = runner.Metrics.Diagnostics;
+        _history.Clear();
+        foreach (var chart in _charts) chart.Update([]);
+        UpdateErrors();
         using var cts = new CancellationTokenSource();
         using var sampler = new MetricsSampler(runner);
         _cts = cts; _sampler = sampler;
@@ -112,6 +168,12 @@ public sealed class MainWindow : Window
     {
         if (_sampler is null) return;
         var s = _sampler.Sample();
+        if (_history.Count == 0 || s.Elapsed - _history.Last().Elapsed >= TimeSpan.FromMilliseconds(500) || !_timer.IsEnabled)
+        {
+            _history.Enqueue(s);
+            while (_history.Count > 1802 || s.Elapsed - _history.Peek().Elapsed > TimeSpan.FromMinutes(15)) _history.Dequeue();
+        }
+        UpdateCharts(); UpdateErrors();
         void Set(string key, object value) => _values[key].Text = Convert.ToString(value, CultureInfo.InvariantCulture);
         Set("In world", $"{s.InWorld} / {s.Target}"); Set("TCP connected", s.Connected); Set("Launched", s.Launched);
         Set("Elapsed", s.Elapsed.ToString(@"d\.hh\:mm\:ss")); Set("Incoming packets/s", s.PacketsInPerSecond.ToString("F0"));
