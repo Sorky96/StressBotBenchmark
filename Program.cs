@@ -35,15 +35,18 @@ namespace StressBotBenchmark
                 ? $"HTTP API login: enabled ({config.ApiLoginUrl})"
                 : "HTTP API login: disabled (set UseApiLogin=true in config.json if your server requires it)");
 
-            var metrics = new BotMetrics();
-            var bots = new List<TibiaBot>();
-
-            Console.WriteLine($"Launching {config.BotCount} bots to {config.Host}:{config.Port}...");
-            
-            var burstTask = LaunchBotsAsync(config, metrics, bots);
-            var dashTask = DashboardLoopAsync(config, metrics, bots);
-
-            await Task.WhenAll(burstTask, dashTask);
+            using var stop = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+            var runner = new BenchmarkRunner(config);
+            try
+            {
+                var run = runner.RunAsync(stop.Token);
+                var dashboard = DashboardLoopAsync(config, runner, stop.Token);
+                await Task.WhenAny(run, dashboard);
+                stop.Cancel();
+                await Task.WhenAll(run, dashboard);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         }
 
         static (string? ConfigPath, int? BotCount) ParseArgs(string[] args)
@@ -90,32 +93,9 @@ namespace StressBotBenchmark
             return count;
         }
 
-        static async Task LaunchBotsAsync(BotConfig config, BotMetrics metrics, List<TibiaBot> bots)
+        static async Task DashboardLoopAsync(BotConfig config, BenchmarkRunner runner, CancellationToken token)
         {
-            int burstCount = 0;
-            for (int i = 1; i <= config.BotCount; i++)
-            {
-                string name = $"{config.Prefix}_{i.ToString($"D{config.AccountWidth}")}";
-                var bot = new TibiaBot(name, config.Password, config, metrics);
-                bots.Add(bot);
-                
-                _ = bot.StartAsync(); // Fire and forget
-                
-                if (config.LoginDelayMs > 0)
-                    await Task.Delay((int)config.LoginDelayMs);
-
-                burstCount++;
-                if (burstCount >= config.BurstSize)
-                {
-                    burstCount = 0;
-                    if (config.BurstPauseMs > 0)
-                        await Task.Delay((int)config.BurstPauseMs);
-                }
-            }
-        }
-
-        static async Task DashboardLoopAsync(BotConfig config, BotMetrics metrics, List<TibiaBot> bots)
-        {
+            var metrics = runner.Metrics;
             long lastBytesIn = 0;
             long lastBytesOut = 0;
             int lastPacketsIn = 0;
@@ -127,9 +107,10 @@ namespace StressBotBenchmark
             await AnsiConsole.Live(new Panel("Initializing..."))
                 .StartAsync(async ctx =>
                 {
-                    while (true)
+                    while (!token.IsCancellationRequested)
                     {
-                        await Task.Delay((int)config.DashboardIntervalMs);
+                        await Task.Delay((int)config.DashboardIntervalMs, token);
+                        var bots = runner.GetBotsSnapshot().ToList();
                         
                         long bytesInNow = metrics.BytesIn;
                         long bytesOutNow = metrics.BytesOut;
