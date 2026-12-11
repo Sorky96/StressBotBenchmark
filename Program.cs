@@ -100,7 +100,7 @@ namespace StressBotBenchmark
             long lastBytesOut = 0;
             int lastPacketsIn = 0;
 
-            var proc = System.Diagnostics.Process.GetCurrentProcess();
+            using var proc = System.Diagnostics.Process.GetCurrentProcess();
             TimeSpan lastCpuTime = proc.TotalProcessorTime;
             DateTime lastTime = DateTime.UtcNow;
 
@@ -128,6 +128,7 @@ namespace StressBotBenchmark
 
                         TimeSpan cpuTime = proc.TotalProcessorTime;
                         DateTime now = DateTime.UtcNow;
+                        double elapsed = Math.Max((now - lastTime).TotalSeconds, 0.001);
                         double cpuUsage = (cpuTime - lastCpuTime).TotalMilliseconds / (now - lastTime).TotalMilliseconds / Environment.ProcessorCount * 100.0;
                         lastCpuTime = cpuTime;
                         lastTime = now;
@@ -139,7 +140,7 @@ namespace StressBotBenchmark
 
                         int trackedMonstersTotal = bots.Sum(b => b.TrackedMonstersTotal);
 
-                        double actionsPerBot = inWorldCount > 0 ? ((double)packetsInSec / inWorldCount) : 0.0;
+                        double actionsPerBot = inWorldCount > 0 ? ((double)packetsInSec / elapsed / inWorldCount) : 0.0;
 
                         DateTime activeThreshold = DateTime.UtcNow.AddSeconds(-2);
                         int activeAttackers = bots.Count(b => b.LastAttackTime > activeThreshold);
@@ -159,12 +160,12 @@ namespace StressBotBenchmark
                         );
                         table.AddRow(
                             "Network", 
-                            $"[blue]In:[/] {bytesInSec / 1024.0:F1} KB/s | [fuchsia]Out:[/] {bytesOutSec / 1024.0:F1} KB/s", 
+                            $"[blue]In:[/] {bytesInSec / elapsed / 1024.0:F1} KB/s | [fuchsia]Out:[/] {bytesOutSec / elapsed / 1024.0:F1} KB/s", 
                             $"Pkt In: [blue]{metrics.PacketsIn}[/] | Out: [fuchsia]{metrics.Sent}[/]"
                         );
                         table.AddRow(
-                            "Actions (/sec)", 
-                            $"[orange3]Actions/s/Bot:[/] {actionsPerBot:F2}", 
+                            "Incoming packets (/sec)", 
+                            $"[orange3]Packets/s/Bot:[/] {actionsPerBot:F2}", 
                             $"Atk: {metrics.Attacks} | Wlk: {metrics.Walks} | Mgc: {metrics.Spells}"
                         );
                         table.AddRow(
@@ -179,8 +180,8 @@ namespace StressBotBenchmark
                         );
                         table.AddRow(
                             "Tracking",
-                            $"[green]Monsters Seen:[/] {trackedMonstersTotal} (Global)",
-                            $"[green]Avg Queue Wait:[/] 0.00ms (C# Native ASIO)"
+                            $"[green]Monsters Seen:[/] {trackedMonstersTotal} (sum per bot)",
+                            $"Queue wait: not measured"
                         );
 
                         var panel = new Panel(table)
