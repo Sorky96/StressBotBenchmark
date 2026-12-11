@@ -106,13 +106,17 @@ jobs:
           echo "### Releasing $TAG (prerelease: $PRERELEASE)" >> "$GITHUB_STEP_SUMMARY"
 
   build:
-    name: Build ${{ matrix.rid }}
+    name: Build ${{ matrix.kind }} ${{ matrix.rid }}
     needs: prepare
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
       matrix:
         rid: [win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, osx-arm64]
+        kind: [cli]
+        include:
+          - { kind: desktop, rid: win-x64 }
+          - { kind: desktop, rid: linux-x64 }
 
     steps:
       - uses: actions/checkout@v4
@@ -121,7 +125,8 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Publish
+      - name: Publish CLI
+        if: matrix.kind == 'cli'
         run: >
           dotnet publish "$PROJECT"
           -c Release
@@ -133,13 +138,23 @@ jobs:
           -p:Version=${{ needs.prepare.outputs.version }}
           -o publish/${{ matrix.rid }}
 
+      - name: Publish Desktop
+        if: matrix.kind == 'desktop'
+        run: >
+          dotnet publish Desktop/StressBotBenchmark.Desktop.csproj
+          -c Release -r ${{ matrix.rid }} --self-contained true
+          -p:Version=${{ needs.prepare.outputs.version }}
+          -o publish/${{ matrix.rid }}
+
       - name: Package
         id: package
         shell: bash
         env:
           RID: ${{ matrix.rid }}
+          KIND: ${{ matrix.kind }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
+          if [[ "$KIND" == desktop ]]; then APP_NAME="${APP_NAME}.Desktop"; fi
           PKG="${APP_NAME}-${TAG}-${RID}"
           STAGE="dist/$PKG"
           mkdir -p "$STAGE"
@@ -158,7 +173,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.rid }}
+          name: ${{ matrix.kind }}-${{ matrix.rid }}
           path: ${{ steps.package.outputs.archive }}
           if-no-files-found: error
 
@@ -212,10 +227,11 @@ jobs:
             for f in dist/*.zip dist/*.tar.gz; do
               [ -e "$f" ] || continue
               name=$(basename "$f")
-              rid=$(echo "$name" | sed -E "s/^${APP_NAME}-${TAG}-(.*)\.(zip|tar\.gz)$/\1/")
+              rid=$(echo "$name" | sed -E "s/^${APP_NAME}(\\.Desktop)?-${TAG}-(.*)\.(zip|tar\.gz)$/\1/")
               echo "| \`$rid\` | [$name](https://github.com/$REPO/releases/download/$TAG/$name) |"
             done
             echo
+            echo "Desktop packages include native libraries; extract the entire archive and launch StressBotBenchmark.Desktop (Linux) or StressBotBenchmark.Desktop.exe (Windows)."
             echo "Each package contains the executable, \`config.json\`, \`README.md\` and \`seed_accounts.sql\`."
             echo "Verify downloads with \`SHA256SUMS.txt\`."
             echo
