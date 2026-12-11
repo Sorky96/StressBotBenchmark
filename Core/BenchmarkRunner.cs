@@ -4,12 +4,17 @@ public sealed class BenchmarkRunner
 {
     private readonly BotConfig _config;
     private readonly System.Collections.Concurrent.ConcurrentQueue<TibiaBot> _bots = new();
+    private int _started;
+    public int Target => _config.BotCount;
     public BotMetrics Metrics { get; } = new();
     public TibiaBot[] GetBotsSnapshot() => _bots.ToArray();
     public BenchmarkRunner(BotConfig config) => _config = config;
 
     public async Task RunAsync(CancellationToken token)
     {
+        if (Interlocked.Exchange(ref _started, 1) != 0) throw new InvalidOperationException("Runner is single-use.");
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(token);
+        token = session.Token;
         var tasks = new List<Task>();
         try
         {
@@ -28,7 +33,7 @@ public sealed class BenchmarkRunner
         }
         finally
         {
-            foreach (var bot in _bots) bot.Stop();
+            session.Cancel();
             await Task.WhenAll(tasks);
         }
     }
