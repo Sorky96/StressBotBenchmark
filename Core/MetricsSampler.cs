@@ -4,7 +4,7 @@ namespace StressBotBenchmark;
 
 public sealed record BenchmarkSnapshot(
     TimeSpan Elapsed, int Target, int Launched, int Connected, int InWorld,
-    long BytesIn, long BytesOut, int PacketsIn, int PacketsOut,
+    long BytesIn, long BytesOut, long PacketsIn, long PacketsOut,
     double BytesInPerSecond, double BytesOutPerSecond, double PacketsInPerSecond,
     double PacketsOutPerSecond, int Walks, int Spells, int Attacks, int Chats,
     int Disconnects, int Reconnects, int ActiveAttackers, int TakingDamage,
@@ -21,7 +21,7 @@ public sealed class MetricsSampler : IDisposable
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private TimeSpan _previousTime, _previousCpu;
     private long _in, _out;
-    private int _packetsIn, _packetsOut;
+    private long _packetsIn, _packetsOut;
     private readonly object _gate = new();
 
     public MetricsSampler(BenchmarkRunner runner)
@@ -62,7 +62,7 @@ public sealed class MetricsSampler : IDisposable
             var result = new BenchmarkSnapshot(now, _runner.Target, bots.Length, m.ConnectedCount, world,
                 bytesIn, bytesOut, packetsIn, packetsOut,
                 (bytesIn - _in) / seconds, (bytesOut - _out) / seconds,
-                ((long)packetsIn - _packetsIn) / seconds, ((long)packetsOut - _packetsOut) / seconds,
+                (packetsIn - _packetsIn) / seconds, (packetsOut - _packetsOut) / seconds,
                 m.Walks, m.Spells, m.Attacks, m.Chats, m.Disconnects, m.Reconnects,
                 attackers, damage, monsters, m.AvgDrainMs, m.MaxSendLagMs,
                 Math.Clamp((cpu - _previousCpu).TotalSeconds / seconds / Environment.ProcessorCount * 100, 0, 100),
