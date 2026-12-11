@@ -224,3 +224,17 @@ dotnet run --project Desktop/StressBotBenchmark.Desktop.csproj
 ```
 
 The desktop app shares the CLI benchmark engine and JSON configuration. Open Settings to edit all 28 configuration properties across Connection, Accounts, Load, Behavior and Advanced tabs. Apply updates the current session configuration; Save & apply also writes the resolved config.json path (including the password, as in the CLI). Settings are disabled during a running benchmark. LoginOnly, QueueSize and MaxSendLagMsToDrop are persisted but not implemented by the engine. Use only servers you own or are authorized to benchmark. Linux requires a graphical desktop session and Avalonia native dependencies.
+
+### Desktop UI screenshots
+
+Real benchmark session on Windows, showing the live dashboard and diagnostic charts.
+
+![Live benchmark dashboard](docs/screenshots/live-dashboard.png)
+
+![Live trends and diagnostics](docs/screenshots/live-trends.png)
+
+### Live trends and diagnostics
+
+The desktop dashboard includes eight live charts, 1/5/15-minute views and a pause-charts control. Pausing does not stop sampling or the benchmark. History is bounded to 15 minutes and 1802 samples. Grouped failure diagnostics show categories, counts and last occurrence; the filter matches category names. Raw exception messages and credentials are not displayed in the dashboard. CPU and memory describe the local benchmark process. Drain statistics are send durations, not server latency.
+
+Open StressBotBenchmark.sln in Visual Studio and select the Desktop launch profile (supported in VS 2022 17.11+ with multi-project launch profiles enabled), or set the Desktop project as startup manually.
