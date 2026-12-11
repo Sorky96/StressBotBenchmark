@@ -21,7 +21,8 @@ namespace StressBotBenchmark
         private NetworkStream? _stream;
         private CancellationTokenSource? _cts;
         private readonly SemaphoreSlim _writeLock = new SemaphoreSlim(1, 1);
-        private bool _inWorld = false;
+        private volatile bool _inWorld = false;
+        private bool _connected;
 
         public TibiaBot(string name, string password, BotConfig config, BotMetrics metrics)
         {
@@ -41,64 +42,68 @@ namespace StressBotBenchmark
         public DateTime LastAttackTime { get; private set; } = DateTime.MinValue;
         public DateTime LastDamageTakenTime { get; private set; } = DateTime.MinValue;
         
-        public int TrackedMonstersTotal => _allSeenMonsters.Count;
+        public int TrackedMonstersTotal { get { lock (_monsterLock) return _allSeenMonsters.Count; } }
 
-        private bool _running = false;
+        private volatile bool _running = false;
 
-        public async Task StartAsync()
+        public async Task StartAsync(CancellationToken cancellationToken = default)
         {
             _running = true;
-            while (_running)
+            try
             {
-                _cts = new CancellationTokenSource();
-                try
+                while (_running && !cancellationToken.IsCancellationRequested)
                 {
-                    if (_config.UseApiLogin)
+                    using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    _cts = attempt;
+                    try
                     {
-                        bool loggedIn = await ApiLoginAsync(_cts.Token);
-                        if (!loggedIn)
-                        {
-                            if (!_config.Reconnect) break;
-                            try { await Task.Delay(3000, _cts.Token); } catch { break; }
-                            continue;
-                        }
+                        if (_config.UseApiLogin && !await ApiLoginAsync(attempt.Token))
+                            throw new IOException("API login failed");
+                        await ConnectAndRunAsync(attempt.Token);
                     }
-                    await ConnectAndRunAsync(_cts.Token);
-                }
-                catch (OperationCanceledException) { }
-                catch (Exception e)
-                {
-                    Console.WriteLine($"[Bot {_name}] Disconnected/Error: {e.Message}");
-                    if (!_config.Reconnect) break;
-                    _metrics.IncDisconnects();
-                    _metrics.IncReconnects();
-                    try { await Task.Delay(3000); } catch { }
-                }
-                finally
-                {
-                    _client?.Close();
+                    catch (Exception e) when (!_running || cancellationToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception e)
+                    {
+                        _metrics.IncDisconnects();
+                        Console.WriteLine($"[Bot {_name}] Disconnected/Error: {e.Message}");
+                    }
+                    finally
+                    {
+                        _inWorld = false;
+                        if (_connected) { _connected = false; _metrics.DecConnected(); }
+                        _client?.Dispose();
+                        _cts = null;
+                    }
+                    if (!_config.Reconnect || !_running || cancellationToken.IsCancellationRequested) break;
+                    try { await Task.Delay(3000, cancellationToken); }
+                    catch (OperationCanceledException) { break; }
+                    if (_running && !cancellationToken.IsCancellationRequested) _metrics.IncReconnects();
                 }
             }
+            finally { _running = false; }
         }
 
         public void Stop()
         {
             _running = false;
-            _cts?.Cancel();
+            try { _cts?.Cancel(); } catch (ObjectDisposedException) { }
             _client?.Close();
         }
 
         private async Task<bool> ApiLoginAsync(CancellationToken token)
         {
             string payload = System.Text.Json.JsonSerializer.Serialize(new { emailOrUsername = _name, password = _password });
-            var content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
+            using var content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
             try
             {
-                var response = await _httpClient.PostAsync(_config.ApiLoginUrl, content, token);
+                using var response = await _httpClient.PostAsync(_config.ApiLoginUrl, content, token);
                 if (!response.IsSuccessStatusCode)
                 {
-                    string err = await response.Content.ReadAsStringAsync();
-                    Console.WriteLine($"[API Error {_name}] HTTP {response.StatusCode} - {err}");
+                    
+                    Console.WriteLine($"[API Error {_name}] HTTP {response.StatusCode}");
                 }
                 return response.IsSuccessStatusCode;
             }
@@ -113,6 +118,8 @@ namespace StressBotBenchmark
         {
             _client = new TcpClient();
             await _client.ConnectAsync(_config.Host, _config.Port, token);
+            _connected = true;
+            _metrics.IncConnected();
             _stream = _client.GetStream();
             _inWorld = false; // Reset
 
@@ -131,9 +138,9 @@ namespace StressBotBenchmark
             var spellTask = SpellLoopAsync(token);
             var attackTask = AttackLoopAsync(token);
 
-            Task completedTask = await Task.WhenAny(readTask, walkTask, chatTask, spellTask, attackTask);
+            await Task.WhenAny(readTask, walkTask, chatTask, spellTask, attackTask);
             _cts?.Cancel();
-            await completedTask; // Re-throw if the completed task failed!
+            await Task.WhenAll(readTask, walkTask, chatTask, spellTask, attackTask);
         }
 
         private async Task SendLoginMessageAsync(uint ts, byte rand, CancellationToken token)

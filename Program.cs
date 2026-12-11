@@ -35,15 +35,18 @@ namespace StressBotBenchmark
                 ? $"HTTP API login: enabled ({config.ApiLoginUrl})"
                 : "HTTP API login: disabled (set UseApiLogin=true in config.json if your server requires it)");
 
-            var metrics = new BotMetrics();
-            var bots = new List<TibiaBot>();
-
-            Console.WriteLine($"Launching {config.BotCount} bots to {config.Host}:{config.Port}...");
-            
-            var burstTask = LaunchBotsAsync(config, metrics, bots);
-            var dashTask = DashboardLoopAsync(config, metrics, bots);
-
-            await Task.WhenAll(burstTask, dashTask);
+            using var stop = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+            var runner = new BenchmarkRunner(config);
+            try
+            {
+                var run = runner.RunAsync(stop.Token);
+                var dashboard = DashboardLoopAsync(config, runner, stop.Token);
+                await Task.WhenAny(run, dashboard);
+                stop.Cancel();
+                await Task.WhenAll(run, dashboard);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         }
 
         static (string? ConfigPath, int? BotCount) ParseArgs(string[] args)
@@ -90,125 +93,28 @@ namespace StressBotBenchmark
             return count;
         }
 
-        static async Task LaunchBotsAsync(BotConfig config, BotMetrics metrics, List<TibiaBot> bots)
+        static async Task DashboardLoopAsync(BotConfig config, BenchmarkRunner runner, CancellationToken token)
         {
-            int burstCount = 0;
-            for (int i = 1; i <= config.BotCount; i++)
+            using var sampler = new MetricsSampler(runner);
+            await AnsiConsole.Live(new Panel("Initializing...")).StartAsync(async ctx =>
             {
-                string name = $"{config.Prefix}_{i.ToString($"D{config.AccountWidth}")}";
-                var bot = new TibiaBot(name, config.Password, config, metrics);
-                bots.Add(bot);
-                
-                _ = bot.StartAsync(); // Fire and forget
-                
-                if (config.LoginDelayMs > 0)
-                    await Task.Delay((int)config.LoginDelayMs);
-
-                burstCount++;
-                if (burstCount >= config.BurstSize)
+                while (!token.IsCancellationRequested)
                 {
-                    burstCount = 0;
-                    if (config.BurstPauseMs > 0)
-                        await Task.Delay((int)config.BurstPauseMs);
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(1, config.DashboardIntervalMs)), token);
+                    var s = sampler.Sample();
+                    var table = new Table().Border(TableBorder.Rounded).Expand();
+                    table.AddColumn("Metric");
+                    table.AddColumn("Value");
+                    table.AddColumn("Totals");
+                    table.AddRow("Status", $"In-world: {s.InWorld}/{s.Target} | TCP: {s.Connected}", $"Launched: {s.Launched} | Disc: {s.Disconnects} | Reconn: {s.Reconnects}");
+                    table.AddRow("Network", $"In: {s.BytesInPerSecond / 1024:F1} KiB/s | Out: {s.BytesOutPerSecond / 1024:F1} KiB/s", $"Packets: {s.PacketsIn} in / {s.PacketsOut} out");
+                    table.AddRow("Packets", $"{s.PacketsPerBot:F2} incoming/s/bot", $"Atk: {s.Attacks} | Walk: {s.Walks} | Spell: {s.Spells}");
+                    table.AddRow("Engagement", $"Attacking: {s.ActiveAttackers}", $"Taking damage: {s.TakingDamage}");
+                    table.AddRow("Telemetry", $"Avg drain: {s.AverageDrainMs:F2} ms | Max: {s.MaxDrainMs:F2} ms", $"CPU: {s.CpuPercent:F1}% | RAM: {s.PrivateMemoryMb:F1} MiB");
+                    table.AddRow("Tracking", $"Monster observations (sum per bot): {s.MonsterObservations}", $"Elapsed: {s.Elapsed:g}");
+                    ctx.UpdateTarget(new Panel(table).Header("Tibia 10.98 StressBot Cluster").Border(BoxBorder.Double));
                 }
-            }
-        }
-
-        static async Task DashboardLoopAsync(BotConfig config, BotMetrics metrics, List<TibiaBot> bots)
-        {
-            long lastBytesIn = 0;
-            long lastBytesOut = 0;
-            int lastPacketsIn = 0;
-
-            var proc = System.Diagnostics.Process.GetCurrentProcess();
-            TimeSpan lastCpuTime = proc.TotalProcessorTime;
-            DateTime lastTime = DateTime.UtcNow;
-
-            await AnsiConsole.Live(new Panel("Initializing..."))
-                .StartAsync(async ctx =>
-                {
-                    while (true)
-                    {
-                        await Task.Delay((int)config.DashboardIntervalMs);
-                        
-                        long bytesInNow = metrics.BytesIn;
-                        long bytesOutNow = metrics.BytesOut;
-                        int packetsInNow = metrics.PacketsIn;
-
-                        long bytesInSec = bytesInNow - lastBytesIn;
-                        long bytesOutSec = bytesOutNow - lastBytesOut;
-                        int packetsInSec = packetsInNow - lastPacketsIn;
-
-                        lastBytesIn = bytesInNow;
-                        lastBytesOut = bytesOutNow;
-                        lastPacketsIn = packetsInNow;
-
-                        proc.Refresh();
-
-                        TimeSpan cpuTime = proc.TotalProcessorTime;
-                        DateTime now = DateTime.UtcNow;
-                        double cpuUsage = (cpuTime - lastCpuTime).TotalMilliseconds / (now - lastTime).TotalMilliseconds / Environment.ProcessorCount * 100.0;
-                        lastCpuTime = cpuTime;
-                        lastTime = now;
-                        double ramMb = proc.PrivateMemorySize64 / 1024.0 / 1024.0;
-
-                        int inWorldCount = bots.FindAll(b => b.InWorld).Count;
-                        int target = config.BotCount;
-                        string statusColor = inWorldCount >= target ? "green" : (inWorldCount > 0 ? "yellow" : "red");
-
-                        int trackedMonstersTotal = bots.Sum(b => b.TrackedMonstersTotal);
-
-                        double actionsPerBot = inWorldCount > 0 ? ((double)packetsInSec / inWorldCount) : 0.0;
-
-                        DateTime activeThreshold = DateTime.UtcNow.AddSeconds(-2);
-                        int activeAttackers = bots.Count(b => b.LastAttackTime > activeThreshold);
-                        int takingDamage = bots.Count(b => b.LastDamageTakenTime > activeThreshold);
-                        double pctAttacking = inWorldCount > 0 ? (activeAttackers * 100.0 / inWorldCount) : 0.0;
-                        double pctDamage = inWorldCount > 0 ? (takingDamage * 100.0 / inWorldCount) : 0.0;
-
-                        var table = new Table().Border(TableBorder.Rounded).Expand();
-                        table.AddColumn(new TableColumn("[bold teal]Metric[/]").Centered());
-                        table.AddColumn(new TableColumn("[bold teal]Value[/]").Centered());
-                        table.AddColumn(new TableColumn("[bold teal]Global Totals[/]").Centered());
-
-                        table.AddRow(
-                            "Status", 
-                            $"[{statusColor}]In-World: {inWorldCount} / {target}[/]", 
-                            $"[{statusColor}]Disc: {metrics.Disconnects} | Reconn: {metrics.Reconnects}[/]"
-                        );
-                        table.AddRow(
-                            "Network", 
-                            $"[blue]In:[/] {bytesInSec / 1024.0:F1} KB/s | [fuchsia]Out:[/] {bytesOutSec / 1024.0:F1} KB/s", 
-                            $"Pkt In: [blue]{metrics.PacketsIn}[/] | Out: [fuchsia]{metrics.Sent}[/]"
-                        );
-                        table.AddRow(
-                            "Actions (/sec)", 
-                            $"[orange3]Actions/s/Bot:[/] {actionsPerBot:F2}", 
-                            $"Atk: {metrics.Attacks} | Wlk: {metrics.Walks} | Mgc: {metrics.Spells}"
-                        );
-                        table.AddRow(
-                            "Engagement",
-                            $"[maroon]Attacking:[/] {pctAttacking:F1}% ({activeAttackers})",
-                            $"[red]Taking Dmg:[/] {pctDamage:F1}% ({takingDamage})"
-                        );
-                        table.AddRow(
-                            "Telemetry",
-                            $"[fuchsia]Avg Drain:[/] {metrics.AvgDrainMs:F2}ms | [fuchsia]Max Lag:[/] {metrics.MaxSendLagMs:F2}ms",
-                            $"[silver]CPU:[/] {cpuUsage:F1}% | [silver]RAM:[/] {ramMb:F1} MB"
-                        );
-                        table.AddRow(
-                            "Tracking",
-                            $"[green]Monsters Seen:[/] {trackedMonstersTotal} (Global)",
-                            $"[green]Avg Queue Wait:[/] 0.00ms (C# Native ASIO)"
-                        );
-
-                        var panel = new Panel(table)
-                            .Header("[bold yellow]Tibia 10.98 StressBot Cluster[/]")
-                            .Border(BoxBorder.Double);
-
-                        ctx.UpdateTarget(panel);
-                    }
-                });
+            });
         }
     }
 }
