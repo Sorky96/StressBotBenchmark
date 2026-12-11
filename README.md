@@ -223,4 +223,4 @@ Run from the repository root with .NET 8:
 dotnet run --project Desktop/StressBotBenchmark.Desktop.csproj
 ```
 
-The desktop app shares the CLI benchmark engine and JSON configuration. Edit connection and launch settings, then Start benchmark or Stop. Settings not exposed in the window are preserved from the loaded configuration. Save writes config.json in the working directory (including the password, as in the CLI). Use only servers you own or are authorized to benchmark. Linux requires a graphical desktop session and Avalonia native dependencies.
+The desktop app shares the CLI benchmark engine and JSON configuration. Open Settings to edit all 28 configuration properties across Connection, Accounts, Load, Behavior and Advanced tabs. Apply updates the current session configuration; Save & apply also writes the resolved config.json path (including the password, as in the CLI). Settings are disabled during a running benchmark. LoginOnly, QueueSize and MaxSendLagMsToDrop are persisted but not implemented by the engine. Use only servers you own or are authorized to benchmark. Linux requires a graphical desktop session and Avalonia native dependencies.
