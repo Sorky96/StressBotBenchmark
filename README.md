@@ -242,3 +242,9 @@ Open StressBotBenchmark.sln in Visual Studio and select the Desktop launch profi
 ### Session history
 
 Desktop sessions save a local JSON summary on completion, stop or handled failure, under the user LocalApplicationData directory in StressBotBenchmark/sessions. History compares two saved summaries and exports a selected JSON or all summaries as CSV. Peaks are sampled values, not continuous maxima. Passwords and API URLs are not stored. Full historical chart samples and crash recovery are not included.
+
+### Desktop release packages and tests
+
+Download the `StressBotBenchmark.Desktop` archive for Windows x64 or Linux x64 from Releases. Extract the entire archive, then launch `StressBotBenchmark.Desktop.exe` on Windows or `./StressBotBenchmark.Desktop` on Linux. No separate .NET runtime is required; Linux still requires the system graphical libraries used by Avalonia (X11, fontconfig and OpenGL). Existing CLI packages remain available for all six original targets. Verify archives using SHA256SUMS.txt. Desktop binaries are not code-signed.
+
+Run automated Core tests with `dotnet test Tests/StressBotBenchmark.Tests.csproj -c Release`. CI builds both applications, runs tests and publishes a desktop smoke package on Windows and Linux.
