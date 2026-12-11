@@ -44,7 +44,7 @@ public static class SessionHistory
         var records = new List<SessionRecord>();
         foreach(var path in Directory.EnumerateFiles(DirectoryPath,"*.json"))
         {
-            try { var r = JsonSerializer.Deserialize<SessionRecord>(File.ReadAllText(path)); if(r is null || r.Final is null || r.Errors is null || r.Host is null || r.Outcome is null) skipped++; else records.Add(r); }
+            try { var r = JsonSerializer.Deserialize<SessionRecord>(File.ReadAllText(path)); if(r is null || r.Final is null || r.Errors is null || r.Errors.Any(e => e is null) || r.Host is null || r.Outcome is null) skipped++; else records.Add(r); }
             catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { skipped++; }
         }
         return records.OrderByDescending(r=>r.Started).ToArray();
