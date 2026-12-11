@@ -1,0 +1,20 @@
+[
+  {
+    "Name": "Desktop",
+    "Projects": [
+      {
+        "Path": "Desktop\\StressBotBenchmark.Desktop.csproj",
+        "Action": "Start"
+      }
+    ]
+  },
+  {
+    "Name": "CLI",
+    "Projects": [
+      {
+        "Path": "StressBotBenchmark.csproj",
+        "Action": "Start"
+      }
+    ]
+  }
+]
