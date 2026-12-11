@@ -214,3 +214,13 @@ That would let you:
 
 - The dashboard title still references `Tibia 10.98 StressBot Cluster`, which reflects the current protocol target.
 - This repository currently focuses on benchmarking behavior, not clean abstraction across multiple engines.
+
+## Desktop UI (Windows / Linux)
+
+Run from the repository root with .NET 8:
+
+```sh
+dotnet run --project Desktop/StressBotBenchmark.Desktop.csproj
+```
+
+The desktop app shares the CLI benchmark engine and JSON configuration. Edit connection and launch settings, then Start benchmark or Stop. Settings not exposed in the window are preserved from the loaded configuration. Save writes config.json in the working directory (including the password, as in the CLI). Use only servers you own or are authorized to benchmark. Linux requires a graphical desktop session and Avalonia native dependencies.
