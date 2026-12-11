@@ -68,6 +68,7 @@ namespace StressBotBenchmark
                     catch (Exception e)
                     {
                         _metrics.IncDisconnects();
+                        _metrics.Diagnostics.Record(e);
                         Console.WriteLine($"[Bot {_name}] Disconnected/Error: {e.Message}");
                     }
                     finally
@@ -97,21 +98,9 @@ namespace StressBotBenchmark
         {
             string payload = System.Text.Json.JsonSerializer.Serialize(new { emailOrUsername = _name, password = _password });
             using var content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
-            try
-            {
-                using var response = await _httpClient.PostAsync(_config.ApiLoginUrl, content, token);
-                if (!response.IsSuccessStatusCode)
-                {
-                    
-                    Console.WriteLine($"[API Error {_name}] HTTP {response.StatusCode}");
-                }
-                return response.IsSuccessStatusCode;
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[API Exception {_name}] {ex.Message}");
-                return false;
-            }
+            using var response = await _httpClient.PostAsync(_config.ApiLoginUrl, content, token);
+            response.EnsureSuccessStatusCode();
+            return true;
         }
 
         private async Task ConnectAndRunAsync(CancellationToken token)
