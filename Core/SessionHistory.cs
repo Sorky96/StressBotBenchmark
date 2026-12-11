@@ -15,9 +15,11 @@ public sealed class SessionAccumulator
     public SessionAccumulator(BotConfig config) { _host = config.Host; _port = config.Port; _target = config.BotCount; }
     public void Observe(BenchmarkSnapshot s, bool final = false)
     {
+        bool first = _last is null;
         _last = s;
+        _memory = Math.Max(_memory,s.PrivateMemoryMb);
         _bots = Math.Max(_bots,s.InWorld);
-        if (!final) { _cpu = Math.Max(_cpu,s.CpuPercent); _memory = Math.Max(_memory,s.PrivateMemoryMb); _rx = Math.Max(_rx,s.PacketsInPerSecond); _tx = Math.Max(_tx,s.PacketsOutPerSecond); }
+        if (!final || first) { _cpu = Math.Max(_cpu,s.CpuPercent); _memory = Math.Max(_memory,s.PrivateMemoryMb); _rx = Math.Max(_rx,s.PacketsInPerSecond); _tx = Math.Max(_tx,s.PacketsOutPerSecond); }
     }
     public SessionRecord Finish(string outcome, DiagnosticEntry[] errors) =>
         new(_id,_started,_host,_port,_target,outcome,_last ?? throw new InvalidOperationException("No samples"),_bots,_cpu,_memory,_rx,_tx,errors);
@@ -42,7 +44,7 @@ public static class SessionHistory
         var records = new List<SessionRecord>();
         foreach(var path in Directory.EnumerateFiles(DirectoryPath,"*.json"))
         {
-            try { var r = JsonSerializer.Deserialize<SessionRecord>(File.ReadAllText(path)); if(r is null || r.Final is null) skipped++; else records.Add(r); }
+            try { var r = JsonSerializer.Deserialize<SessionRecord>(File.ReadAllText(path)); if(r is null || r.Final is null || r.Errors is null || r.Host is null || r.Outcome is null) skipped++; else records.Add(r); }
             catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { skipped++; }
         }
         return records.OrderByDescending(r=>r.Started).ToArray();
