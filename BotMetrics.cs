@@ -10,7 +10,7 @@ namespace StressBotBenchmark
         public void DecConnected() => Interlocked.Decrement(ref _connected);
         
         private int _enqueued;
-        private int _sent;
+        private long _sent;
         private int _dropped;
         private int _queueFull;
         private int _pingbacks;
@@ -20,7 +20,7 @@ namespace StressBotBenchmark
         private int _attacks;
         private int _reconnects;
         private int _disconnects;
-        private int _packetsIn;
+        private long _packetsIn;
         private long _bytesIn;
         private long _bytesOut;
 
@@ -30,7 +30,7 @@ namespace StressBotBenchmark
         private readonly object _lagLock = new object();
         
         public int Enqueued => Volatile.Read(ref _enqueued);
-        public int Sent => Volatile.Read(ref _sent);
+        public long Sent => Interlocked.Read(ref _sent);
         public int Dropped => Volatile.Read(ref _dropped);
         public int QueueFull => Volatile.Read(ref _queueFull);
         public int Pingbacks => Volatile.Read(ref _pingbacks);
@@ -40,7 +40,7 @@ namespace StressBotBenchmark
         public int Attacks => Volatile.Read(ref _attacks);
         public int Reconnects => Volatile.Read(ref _reconnects);
         public int Disconnects => Volatile.Read(ref _disconnects);
-        public int PacketsIn => Volatile.Read(ref _packetsIn);
+        public long PacketsIn => Interlocked.Read(ref _packetsIn);
         public long BytesIn => Interlocked.Read(ref _bytesIn);
         public long BytesOut => Interlocked.Read(ref _bytesOut);
 
