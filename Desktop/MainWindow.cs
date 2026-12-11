@@ -160,6 +160,7 @@ public sealed class MainWindow : Window
         finally
         {
             _timer.Stop();
+            _stop.IsEnabled = false;
             try
             {
                 Refresh();
@@ -174,7 +175,7 @@ public sealed class MainWindow : Window
 
     private void RequestStop()
     {
-        if (_cts is null) return;
+        if (_cts is null || _session?.IsCompleted == true) return;
         _stop.IsEnabled = false; _status.Text = "Stopping…"; _cts.Cancel();
     }
 
