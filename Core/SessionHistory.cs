@@ -57,7 +57,7 @@ public static class SessionHistory
             if(value is string && s.Length>0 && "=+-@\t\r\n".Contains(s[0])) s="'"+s;
             return "\"" + s.Replace("\"","\"\"") + "\"";
         }
-        var rows = records.Select(r=>string.Join(",",new object[]{r.Id,r.Started.ToString("O"),r.Host,r.Port,r.Target,r.Outcome,r.Final.Elapsed.TotalSeconds,r.PeakBots,r.Final.PacketsIn,r.Final.PacketsOut,r.Final.BytesIn,r.Final.BytesOut,r.PeakRx,r.PeakTx,r.PeakCpu,r.PeakMemory,r.Final.Disconnects,r.Final.Reconnects}.Select(Cell)));
-        return "id,started_utc,host,port,target,outcome,duration_seconds,peak_bots,packets_in,packets_out,bytes_in,bytes_out,peak_rx_pps,peak_tx_pps,peak_cpu_percent,peak_memory_mib,disconnects,reconnects\n"+string.Join("\n",rows)+"\n";
+        var rows = records.Select(r=>string.Join(",",new object[]{r.Id,r.Started.ToString("O"),r.Host,r.Port,r.Target,r.Outcome,r.Final.Elapsed.TotalSeconds,r.PeakBots,r.Final.PacketsIn,r.Final.PacketsOut,r.Final.BytesIn,r.Final.BytesOut,r.PeakRx,r.PeakTx,r.PeakCpu,r.PeakMemory,r.Final.Disconnects,r.Final.Reconnects,r.Final.ResponseSession?.P50Ms ?? 0,r.Final.ResponseSession?.P99Ms ?? 0,r.Final.ProbeTimeouts}.Select(Cell)));
+        return "id,started_utc,host,port,target,outcome,duration_seconds,peak_bots,packets_in,packets_out,bytes_in,bytes_out,peak_rx_pps,peak_tx_pps,peak_cpu_percent,peak_memory_mib,disconnects,reconnects,response_p50_ms,response_p99_ms,probe_timeouts\n"+string.Join("\n",rows)+"\n";
     }
 }

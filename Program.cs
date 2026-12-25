@@ -110,8 +110,10 @@ namespace StressBotBenchmark
                     table.AddRow("Network", $"In: {s.BytesInPerSecond / 1024:F1} KiB/s | Out: {s.BytesOutPerSecond / 1024:F1} KiB/s", $"Packets: {s.PacketsIn} in / {s.PacketsOut} out");
                     table.AddRow("Packets", $"{s.PacketsPerBot:F2} incoming/s/bot", $"Atk: {s.Attacks} | Walk: {s.Walks} | Spell: {s.Spells}");
                     table.AddRow("Engagement", $"Attacking: {s.ActiveAttackers}", $"Taking damage: {s.TakingDamage}");
-                    table.AddRow("Telemetry", $"Avg drain: {s.AverageDrainMs:F2} ms | Max: {s.MaxDrainMs:F2} ms", $"CPU: {s.CpuPercent:F1}% | RAM: {s.PrivateMemoryMb:F1} MiB");
+                    table.AddRow("Telemetry", $"Avg drain: {s.AverageDrainMs:F2} ms | Max: {s.MaxDrainMs:F2} ms", $"CPU: {s.CpuPercent:F1}% ({s.CpuCores:F1} cores) | RAM: {s.PrivateMemoryMb:F1} MiB");
+                    table.AddRow("Response (5 s)", s.Response is { Samples: > 0 } r ? $"p50: {r.P50Ms:F0} ms | p99: {r.P99Ms:F0} ms | Max: {r.MaxMs:F0} ms" : "No replies", $"Unanswered: {s.ProbeTimeouts} | Longest wait now: {s.LongestWaitMs:F0} ms");
                     table.AddRow("Tracking", $"Monster observations (sum per bot): {s.MonsterObservations}", $"Elapsed: {s.Elapsed:g}");
+                    if (s.Warning is not null) table.AddRow("[yellow]Warning[/]", $"[yellow]{Markup.Escape(s.Warning)}[/]", "");
                     ctx.UpdateTarget(new Panel(table).Header("Tibia 10.98 StressBot Cluster").Border(BoxBorder.Double));
                 }
             });

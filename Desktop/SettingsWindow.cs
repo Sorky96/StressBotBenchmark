@@ -49,7 +49,7 @@ public sealed class SettingsWindow : Window
             ("Accounts", new[] { "BotCount", "Prefix", "Password", "AccountWidth" }),
             ("Load", new[] { "LoginDelayMs", "BurstSize", "BurstPauseMs" }),
             ("Behavior", new[] { "EnableRandomWalk", "WalkIntervalMs", "EnableChat", "ChatIntervalMs", "EnableSpell", "SpellIntervalMs", "SpellText", "EnableAttack", "AttackScanIntervalMs", "EnableChaseMode", "FightMode", "SafeFight", "LoginOnly" }),
-            ("Advanced", new[] { "DashboardIntervalMs", "QueueSize", "MaxSendLagMsToDrop" })
+            ("Advanced", new[] { "DashboardIntervalMs", "EnableLatencyProbe", "LatencyProbeIntervalMs", "LatencyProbeTimeoutMs", "QueueSize", "MaxSendLagMsToDrop" })
         };
         var properties = typeof(BotConfig).GetProperties().Where(p => p.CanRead && p.CanWrite).ToDictionary(p => p.Name);
         var items = new List<TabItem>();

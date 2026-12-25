@@ -5,6 +5,12 @@ namespace StressBotBenchmark
     public class BotMetrics
     {
         public BenchmarkDiagnostics Diagnostics { get; } = new();
+        public LatencyTracker Response { get; } = new();
+        public LatencyTracker TimerLateness { get; } = new();
+        private int _probeTimeouts;
+        public int ProbeTimeouts => Volatile.Read(ref _probeTimeouts);
+        public void IncProbeTimeouts() => Interlocked.Increment(ref _probeTimeouts);
+
         private int _connected;
         public int ConnectedCount => Volatile.Read(ref _connected);
         public void IncConnected() => Interlocked.Increment(ref _connected);
