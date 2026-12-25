@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
 using System.Threading;
@@ -19,10 +20,13 @@ namespace StressBotBenchmark
         
         private TcpClient? _client;
         private NetworkStream? _stream;
+        private MessageReader? _reader;
         private CancellationTokenSource? _cts;
         private readonly SemaphoreSlim _writeLock = new SemaphoreSlim(1, 1);
         private volatile bool _inWorld = false;
         private bool _connected;
+        private readonly TurnProbe _probe = new();
+        private uint _ownId;
 
         public TibiaBot(string name, string password, BotConfig config, BotMetrics metrics)
         {
@@ -36,6 +40,7 @@ namespace StressBotBenchmark
 
         public string Name => _name;
         public bool InWorld => _inWorld;
+        public double PendingProbeMs(long now) => _probe.PendingMs(now);
 
         public DateTime LastWalkTime { get; private set; } = DateTime.MinValue;
         public DateTime LastSpellTime { get; private set; } = DateTime.MinValue;
@@ -110,14 +115,18 @@ namespace StressBotBenchmark
             _connected = true;
             _metrics.IncConnected();
             _stream = _client.GetStream();
+            _reader = new MessageReader(_stream);
             _inWorld = false; // Reset
+            Volatile.Write(ref _ownId, 0);
+            _probe.Cancel();
+            _targets.Clear();
 
-            byte[] challengeMsg = await ReadMessageAsync(token);
-            if (challengeMsg.Length < 12 || challengeMsg[6] != 0x1F)
+            var challenge = await ReadMessageAsync(token);
+            if (challenge.Length < 12 || challenge.Span[6] != 0x1F)
                 throw new Exception("Invalid challenge received");
             
-            uint ts = BitConverter.ToUInt32(challengeMsg, 7);
-            byte rand = challengeMsg[11];
+            uint ts = BitConverter.ToUInt32(challenge.Span[7..]);
+            byte rand = challenge.Span[11];
 
             await SendLoginMessageAsync(ts, rand, token);
 
@@ -126,10 +135,11 @@ namespace StressBotBenchmark
             var chatTask = ChatLoopAsync(token);
             var spellTask = SpellLoopAsync(token);
             var attackTask = AttackLoopAsync(token);
+            var probeTask = LatencyProbeLoopAsync(token);
 
-            await Task.WhenAny(readTask, walkTask, chatTask, spellTask, attackTask);
+            await Task.WhenAny(readTask, walkTask, chatTask, spellTask, attackTask, probeTask);
             _cts?.Cancel();
-            await Task.WhenAll(readTask, walkTask, chatTask, spellTask, attackTask);
+            await Task.WhenAll(readTask, walkTask, chatTask, spellTask, attackTask, probeTask);
         }
 
         private async Task SendLoginMessageAsync(uint ts, byte rand, CancellationToken token)
@@ -165,7 +175,7 @@ namespace StressBotBenchmark
             _metrics.AddBytesOut(final.Length);
             _metrics.IncSent();
 
-            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var sw = Stopwatch.StartNew();
             await _stream!.WriteAsync(final, token);
             sw.Stop();
             _metrics.AddDrainMs(sw.Elapsed.TotalMilliseconds);
@@ -173,116 +183,112 @@ namespace StressBotBenchmark
 
 
 
-        private async Task<byte[]> ReadMessageAsync(CancellationToken token)
+        private async ValueTask<Memory<byte>> ReadMessageAsync(CancellationToken token)
         {
-            byte[] sizeHeader = new byte[2];
-            int read = 0;
-            while(read < 2) {
-                int r = await _stream!.ReadAsync(sizeHeader, read, 2 - read, token);
-                if (r == 0) throw new EndOfStreamException();
-                read += r;
-            }
-            int size = sizeHeader[0] | (sizeHeader[1] << 8);
-            byte[] body = new byte[size];
-            read = 0;
-            while(read < size) {
-                int r = await _stream!.ReadAsync(body, read, size - read, token);
-                if (r == 0) throw new EndOfStreamException();
-                read += r;
-            }
+            var message = await _reader!.ReadAsync(token);
             _metrics.IncPacketsIn();
-            _metrics.AddBytesIn((long)size + 2);
-            return body;
+            _metrics.AddBytesIn((long)message.Length + 2);
+            return message;
         }
 
         private async Task ReadLoopAsync(CancellationToken token)
         {
             while (!token.IsCancellationRequested)
             {
-                byte[] body = await ReadMessageAsync(token);
-                if (body.Length < 6) continue;
-                
-                byte[] encrypted = new byte[body.Length - 4];
-                Array.Copy(body, 4, encrypted, 0, encrypted.Length);
-                
-                if (encrypted.Length % 8 != 0) continue;
-                Xtea.Decrypt(encrypted, _xteaKey);
-                
-                var msg = new InputMessage(encrypted);
-                ushort innerLen = msg.GetU16();
-                int end = Math.Min(msg.Position + innerLen, encrypted.Length);
-                var payload = new InputMessage(encrypted, msg.Position, end);
-                
-                await ProcessPayloadAsync(payload, token);
+                var message = await ReadMessageAsync(token);
+                if (ProcessMessage(message.Span, Stopwatch.GetTimestamp())) await SendPingBackAsync(token);
             }
         }
 
         private bool _fightModesSent = false;
-        private readonly List<uint> _recentMonsters = new();
+        private readonly TargetSelector _targets = new();
         private readonly HashSet<uint> _allSeenMonsters = new();
         private readonly object _monsterLock = new();
 
-        private async Task ProcessPayloadAsync(InputMessage payload, CancellationToken token)
+        private DateTime _lastPingBack = DateTime.MinValue;
+
+        /// <summary>Returns true if a ping should be answered.</summary>
+        private bool ProcessMessage(Span<byte> message, long receivedAt)
         {
+            if (!MessageReader.TryDecrypt(message, _xteaKey, out var payload)) return false;
+
             if (!_inWorld)
             {
                 _inWorld = true;
                 _fightModesSent = false;
             }
 
-            // Fast heuristic scanner for Monster IDs (0x40000000 - 0x50000000)
-            int length = payload.Remaining;
-            int offset = payload.Position;
-            byte[] buf = payload.Buffer;
-            for (int i = 0; i <= length - 4; i++)
+            if (_config.EnableLatencyProbe) CheckProbe(payload, receivedAt);
+
+            var now = DateTime.UtcNow;
+            int offset = 0;
+            while (PacketScanner.TryNextMonsterId(payload, ref offset, out uint id))
             {
-                uint val = BitConverter.ToUInt32(buf, offset + i);
-                // Tighten heuristic: 0x40XXXXXX where the 3rd byte is < 0x20.
-                // This allows 2 million unique monster spawns per server restart, 
-                // but mathematically filters out 99.9% of random map/string collisions!
-                if (val >= 0x40000000 && val <= 0x401FFFFF)
+                lock (_monsterLock) _allSeenMonsters.Add(id);
+
+                switch (PacketScanner.GetSighting(payload, offset - 1))
                 {
-                    lock (_monsterLock) 
-                    {
-                        _allSeenMonsters.Add(val);
-                        if (!_recentMonsters.Contains(val))
-                        {
-                            _recentMonsters.Add(val);
-                            if (_recentMonsters.Count > 10) _recentMonsters.RemoveAt(0); // Keep last 10 unique IDs
-                        }
-                    }
+                    case CreatureSighting.Visible: _targets.Seen(id); break;
+                    case CreatureSighting.Hurt: _targets.Hurt(id, now); break;
+                    case CreatureSighting.Dead: _targets.Died(id); break;
                 }
             }
 
-            // Heuristic scanner for taking damage ("You lose ") and dealing damage ("your attack")
-            // 'Y'=89, 'o'=111, 'u'=117, ' '=32, 'l'=108, 'o'=111, 's'=115, 'e'=101, ' '=32
-            // 'y'=121, 'o'=111, 'u'=117, 'r'=114, ' '=32,  'a'=97,  't'=116, 't'=116, 'a'=97, 'c'=99, 'k'=107
-            for (int i = 0; i <= length - 11; i++)
-            {
-                if (buf[offset + i] == 89 && buf[offset + i + 1] == 111 && buf[offset + i + 2] == 117 &&
-                    buf[offset + i + 3] == 32 && buf[offset + i + 4] == 108 && buf[offset + i + 5] == 111 &&
-                    buf[offset + i + 6] == 115 && buf[offset + i + 7] == 101 && buf[offset + i + 8] == 32)
-                {
-                    LastDamageTakenTime = DateTime.UtcNow;
-                }
+            if (PacketScanner.HasDamageTaken(payload)) LastDamageTakenTime = now;
+            if (PacketScanner.HasDamageDealt(payload)) LastAttackTime = now;
 
-                if (buf[offset + i] == 121 && buf[offset + i + 1] == 111 && buf[offset + i + 2] == 117 &&
-                    buf[offset + i + 3] == 114 && buf[offset + i + 4] == 32 && buf[offset + i + 5] == 97 &&
-                    buf[offset + i + 6] == 116 && buf[offset + i + 7] == 116 && buf[offset + i + 8] == 97 &&
-                    buf[offset + i + 9] == 99 && buf[offset + i + 10] == 107)
-                {
-                    LastAttackTime = DateTime.UtcNow;
-                }
+            // 0x1D also occurs as ordinary data, and one answer per second is plenty to stay online.
+            if (now - _lastPingBack < TimeSpan.FromSeconds(1) || !PacketScanner.MayContainPing(payload)) return false;
+            _lastPingBack = now;
+            return true;
+        }
+
+        private void CheckProbe(ReadOnlySpan<byte> payload, long receivedAt)
+        {
+            if (_ownId == 0)
+            {
+                if (PacketScanner.TryGetOwnId(payload, out uint id)) Volatile.Write(ref _ownId, id);
+                return;
             }
 
-            while (payload.Remaining > 0)
+            int offset = 0;
+            while (PacketScanner.TryNextTurn(payload, _ownId, ref offset, out int direction))
             {
-                byte op = payload.GetU8();
-                if (op == 0x1D) // PING
-                {
-                    await SendPingBackAsync(token);
-                }
+                if (_probe.TryComplete(direction, receivedAt, out double ms)) _metrics.Response.Record(ms, receivedAt);
             }
+        }
+
+        private async Task LatencyProbeLoopAsync(CancellationToken token)
+        {
+            if (!_config.EnableLatencyProbe) { await Task.Delay(-1, token); return; }
+            var rand = new Random();
+            int interval = Math.Max(1, (int)_config.LatencyProbeIntervalMs);
+            await Task.Delay(rand.Next(interval), token);
+
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(interval, token);
+                if (Volatile.Read(ref _ownId) == 0) continue;
+
+                double pending = _probe.PendingMs(Stopwatch.GetTimestamp());
+                if (pending > 0)
+                {
+                    if (pending < _config.LatencyProbeTimeoutMs) continue;
+                    _probe.Cancel();
+                    _metrics.IncProbeTimeouts();
+                }
+
+                var (first, second) = _probe.Begin(rand, Stopwatch.GetTimestamp());
+                await SendTurnAsync(first, token);
+                await SendTurnAsync(second, token);
+            }
+        }
+
+        private Task SendTurnAsync(int direction, CancellationToken token)
+        {
+            var msg = new OutputMessage();
+            msg.AddU8((byte)(0x6F + direction)); // TURN north, east, south, west
+            return SendRawGameMessageAsync(msg, token);
         }
 
         private async Task SendPingBackAsync(CancellationToken token)
@@ -357,6 +363,8 @@ namespace StressBotBenchmark
 
                 // Only pause random wandering if ChaseMode is ENFORCED AND we are actively fighting!
                 if (_config.EnableChaseMode && (DateTime.UtcNow - LastAttackTime).TotalSeconds < 5) continue;
+                // A step of our own would interrupt the walk to a new target.
+                if (_config.EnableChaseMode && _targets.IsChasing(DateTime.UtcNow)) continue;
                 
                 var msg = new OutputMessage();
                 msg.AddU8(walks[rand.Next(walks.Length)]);
@@ -432,15 +440,7 @@ namespace StressBotBenchmark
                     _fightModesSent = true;
                 }
 
-                uint targetId = 0;
-                lock (_monsterLock)
-                {
-                    if (_recentMonsters.Count > 0)
-                    {
-                        targetId = _recentMonsters[rand.Next(_recentMonsters.Count)];
-                    }
-                }
-
+                uint targetId = _targets.Pick(DateTime.UtcNow);
                 if (targetId != 0)
                 {
                     var attackMsg = new OutputMessage();

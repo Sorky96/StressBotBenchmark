@@ -54,6 +54,8 @@ public sealed class HistoryWindow : Window
         Metric("Mean TX packets/s",r=>r.Final.PacketsOut/Math.Max(.001,r.Final.Elapsed.TotalSeconds));
         Metric("Peak RX packets/s",r=>r.PeakRx); Metric("Peak TX packets/s",r=>r.PeakTx);
         Metric("Peak CPU (%)",r=>r.PeakCpu); Metric("Peak RAM (MiB)",r=>r.PeakMemory);
+        Metric("Response p50 (ms)",r=>r.Final.ResponseSession?.P50Ms ?? 0); Metric("Response p99 (ms)",r=>r.Final.ResponseSession?.P99Ms ?? 0);
+        Metric("Unanswered probes",r=>r.Final.ProbeTimeouts);
         Metric("Disconnects",r=>r.Final.Disconnects); Metric("Reconnects",r=>r.Final.Reconnects);
         lines.Add("A errors: "+string.Join(", ",a.Errors.Select(e=>$"{e.Reason}: {e.Count}")));
         if(b is not null) lines.Add("B errors: "+string.Join(", ",b.Errors.Select(e=>$"{e.Reason}: {e.Count}")));

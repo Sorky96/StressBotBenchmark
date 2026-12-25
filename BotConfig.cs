@@ -32,6 +32,10 @@ namespace StressBotBenchmark
         public bool EnableAttack { get; set; } = true;
         public bool EnableChaseMode { get; set; } = true;
         
+        public bool EnableLatencyProbe { get; set; } = true;
+        public double LatencyProbeIntervalMs { get; set; } = 5000;
+        public double LatencyProbeTimeoutMs { get; set; } = 10000;
+
         public byte FightMode { get; set; } = 1; // 1 = Offensive
         public bool SafeFight { get; set; } = false;
         

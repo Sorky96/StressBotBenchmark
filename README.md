@@ -100,8 +100,10 @@ Keys are case-insensitive; comments and trailing commas are allowed.
 | `EnableRandomWalk` / `WalkIntervalMs` | `true` / `500` | Random walking and its interval |
 | `EnableSpell` / `SpellIntervalMs` / `SpellText` | `true` / `5000` / `exevo gran mas flam` | Spell casting |
 | `EnableChat` / `ChatIntervalMs` | `false` / `5000` | Chat messages |
-| `EnableAttack` / `AttackScanIntervalMs` | `true` / `800` | Attacking nearby monsters and how often to scan for targets |
+| `EnableAttack` / `AttackScanIntervalMs` | `true` / `800` | Attacking monsters and how often to scan for targets. A bot stays on one monster until it dies or has not lost health for 8 seconds |
 | `EnableChaseMode` | `true` | Chase the target (also pauses random walking while attacking) |
+| `EnableLatencyProbe` | `true` | Measure server response time (see [Response time](#response-time)) |
+| `LatencyProbeIntervalMs` / `LatencyProbeTimeoutMs` | `5000` / `10000` | How often each bot is measured, and when a reply counts as missing |
 | `FightMode` | `1` | Fight mode byte sent to the server (`1` = offensive) |
 | `SafeFight` | `false` | Secure/safe fight mode flag |
 | `Reconnect` | `true` | Reconnect bots after a disconnect |
@@ -117,6 +119,17 @@ Keys are case-insensitive; comments and trailing commas are allowed.
 5. Bots are launched in bursts (`BurstSize` bots, `LoginDelayMs` apart, then `BurstPauseMs`) to avoid flooding the server with simultaneous logins.
 6. Optional behavior loops send movement, spell, chat, and attack packets.
 7. A Spectre.Console dashboard displays real-time benchmark statistics.
+
+## Response time
+
+Every bot regularly turns its character and times how long it takes until the server reports that turn back. This is the delay a player feels: network, the server's queue and its game loop. The dashboards show p50, p99 and max of the last completed 5-second window, the number of probes that were never answered, and the longest wait right now, which rises immediately if the server freezes.
+
+- A probe is two turns in a row to different directions, and the second one is timed. The server ignores a turn to the direction already faced, so a single turn could go unanswered.
+- A dead character does not answer either, so unanswered probes can also mean that bots have died.
+
+## Is the benchmark itself the bottleneck?
+
+CPU use is shown both as a share of the machine and as a number of cores. A warning appears when the bots' own timers run 50 ms late or more (p99), when the bots use at least 80% of the machine, or at least 25% when the server address is local. The lag measured then may come from the bots and not from the server.
 
 ## Project Structure
 
@@ -223,7 +236,7 @@ Run from the repository root with .NET 8:
 dotnet run --project Desktop/StressBotBenchmark.Desktop.csproj
 ```
 
-The desktop app shares the CLI benchmark engine and JSON configuration. Open Settings to edit all 28 configuration properties across Connection, Accounts, Load, Behavior and Advanced tabs. Apply updates the current session configuration; Save & apply also writes the resolved config.json path (including the password, as in the CLI). Settings are disabled during a running benchmark. LoginOnly, QueueSize and MaxSendLagMsToDrop are persisted but not implemented by the engine. Use only servers you own or are authorized to benchmark. Linux requires a graphical desktop session and Avalonia native dependencies.
+The desktop app shares the CLI benchmark engine and JSON configuration. Open Settings to edit all 31 configuration properties across Connection, Accounts, Load, Behavior and Advanced tabs. Apply updates the current session configuration; Save & apply also writes the resolved config.json path (including the password, as in the CLI). Settings are disabled during a running benchmark. LoginOnly, QueueSize and MaxSendLagMsToDrop are persisted but not implemented by the engine. Use only servers you own or are authorized to benchmark. Linux requires a graphical desktop session and Avalonia native dependencies.
 
 ### Desktop UI screenshots
 
@@ -235,7 +248,7 @@ Real benchmark session on Windows, showing the live dashboard and diagnostic cha
 
 ### Live trends and diagnostics
 
-The desktop dashboard includes eight live charts, 1/5/15-minute views and a pause-charts control. Pausing does not stop sampling or the benchmark. History is bounded to 15 minutes and 1802 samples. Grouped failure diagnostics show categories, counts and last occurrence; the filter matches category names. Raw exception messages and credentials are not displayed in the dashboard. CPU and memory describe the local benchmark process. Drain statistics are send durations, not server latency.
+The desktop dashboard includes ten live charts, 1/5/15-minute views and a pause-charts control. Pausing does not stop sampling or the benchmark. History is bounded to 15 minutes and 1802 samples. Grouped failure diagnostics show categories, counts and last occurrence; the filter matches category names. Raw exception messages and credentials are not displayed in the dashboard. CPU and memory describe the local benchmark process. Drain statistics are send durations, not server latency.
 
 Open StressBotBenchmark.sln in Visual Studio and select the Desktop launch profile (supported in VS 2022 17.11+ with multi-project launch profiles enabled), or set the Desktop project as startup manually.
 

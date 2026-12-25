@@ -17,6 +17,7 @@ public sealed class MainWindow : Window
         File.Exists(Path.Combine(AppContext.BaseDirectory, BotConfig.DefaultFileName)) ? Path.Combine(AppContext.BaseDirectory, BotConfig.DefaultFileName) : Path.GetFullPath(BotConfig.DefaultFileName);
     private readonly Button _start = new() { Content = "Start benchmark" }, _stop = new() { Content = "Stop", IsEnabled = false };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _warning = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Orange, IsVisible = false };
     private readonly Dictionary<string, TextBlock> _values = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private CancellationTokenSource? _cts;
@@ -67,8 +68,9 @@ public sealed class MainWindow : Window
         controls.Children.Add(historyButton); right.Children.Add(controls);
         right.Children.Add(_summary);
         right.Children.Add(_status);
+        right.Children.Add(_warning);
         var cards = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*") };
-        string[] labels = { "In world", "TCP connected", "Launched", "Elapsed", "Incoming packets/s", "Outgoing packets/s", "Download KiB/s", "Upload KiB/s", "CPU %", "Private RAM MiB", "Disconnects", "Reconnects", "Average drain ms", "Max drain ms" };
+        string[] labels = { "In world", "TCP connected", "Launched", "Elapsed", "Incoming packets/s", "Outgoing packets/s", "Download KiB/s", "Upload KiB/s", "CPU %", "Private RAM MiB", "Disconnects", "Reconnects", "Average drain ms", "Max drain ms", "Response p50 ms", "Response p99 ms", "Unanswered probes", "Longest wait now ms" };
         for (int i = 0; i < labels.Length; i++)
         {
             if (i % 3 == 0) cards.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
@@ -104,6 +106,8 @@ public sealed class MainWindow : Window
         AddChart("Send drain (ms)", 1, ("Average",cyan,s=>s.AverageDrainMs),("Session max",blue,s=>s.MaxDrainMs));
         AddChart("Bot activity", 1, ("Attacking",green,s=>s.ActiveAttackers),("Taking damage",blue,s=>s.TakingDamage));
         AddChart("Connection failures", 1, ("Failures",Color.Parse("#FF8B82"),s=>s.Disconnects),("Retries",blue,s=>s.Reconnects));
+        AddChart("Response time, 5 s window (ms)", 1, ("p50",cyan,s=>s.Response?.P50Ms ?? 0),("p99",blue,s=>s.Response?.P99Ms ?? 0));
+        AddChart("Longest unanswered probe (ms)", 1, ("Waiting",Color.Parse("#FF8B82"),s=>s.LongestWaitMs));
         right.Children.Add(chartGrid);
         right.Children.Add(new TextBlock { Text = "Diagnostics — grouped failures", FontSize = 20 });
         right.Children.Add(_filter); right.Children.Add(_errors);
@@ -195,8 +199,12 @@ public sealed class MainWindow : Window
         Set("Elapsed", s.Elapsed.ToString(@"d\.hh\:mm\:ss")); Set("Incoming packets/s", s.PacketsInPerSecond.ToString("F0"));
         Set("Outgoing packets/s", s.PacketsOutPerSecond.ToString("F0"));
         Set("Download KiB/s", (s.BytesInPerSecond / 1024).ToString("F1")); Set("Upload KiB/s", (s.BytesOutPerSecond / 1024).ToString("F1"));
-        Set("CPU %", s.CpuPercent.ToString("F1")); Set("Private RAM MiB", s.PrivateMemoryMb.ToString("F1"));
+        Set("CPU %", $"{s.CpuPercent:F1} ({s.CpuCores:F1} cores)"); Set("Private RAM MiB", s.PrivateMemoryMb.ToString("F1"));
         Set("Disconnects", s.Disconnects); Set("Reconnects", s.Reconnects);
         Set("Average drain ms", s.AverageDrainMs.ToString("F2")); Set("Max drain ms", s.MaxDrainMs.ToString("F2"));
+        bool answered = s.Response is { Samples: > 0 };
+        Set("Response p50 ms", answered ? s.Response!.P50Ms.ToString("F0") : "—"); Set("Response p99 ms", answered ? s.Response!.P99Ms.ToString("F0") : "—");
+        Set("Unanswered probes", s.ProbeTimeouts); Set("Longest wait now ms", s.LongestWaitMs.ToString("F0"));
+        _warning.Text = s.Warning is null ? "" : "Warning: " + s.Warning; _warning.IsVisible = s.Warning is not null;
     }
 }
